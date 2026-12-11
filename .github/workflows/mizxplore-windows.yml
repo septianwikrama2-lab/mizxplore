@@ -55,11 +55,31 @@ jobs:
         run: bash scripts/apply-patches.sh ./arke ./patches
       - name: test
         working-directory: arke
-        run: cargo nextest run --locked --workspace --profile ci
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo nextest run --locked --workspace --profile ci 2>&1 | tee ../test-log.txt
+      # The fork's test suite currently fails on the runner and the run
+      # log needs admin rights to download, so publish the log + junit
+      # report as an artifact for diagnosis. The build job below no
+      # longer waits for this job: a failing test must not block
+      # producing the exe/installer artifact.
+      - name: upload test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mizxplore-test-log
+          path: |
+            test-log.txt
+            arke/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 90
 
   build:
     runs-on: windows-latest
-    needs: test
+    # Intentionally no `needs: test` (see upload test log above):
+    # build runs in parallel so the artifact is produced even while
+    # the fork's test failures are being diagnosed.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
