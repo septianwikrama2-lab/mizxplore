@@ -1,0 +1,112 @@
+# mizXplore Windows build (patch-repo).
+#
+# This repo holds rebrand patches, not the full source. The workflow:
+# clones upstream Arke 0.12.3, applies patches/mizxplore-*.patch,
+# regenerates the binary brand assets with `cargo run -p genicon`,
+# then runs the tests and builds mizxplore 0.12.3 for x64 with
+# `cargo xtask build`, uploading dist/ as `mizxplore-windows-x64`
+# (exe + installer when Inno Setup is available, each with a .sha256).
+#
+# No publishing, no signing: `release.toml` has no releases repo on purpose
+# (the updater is disabled in this release) and there is no mizXplore
+# minisign key yet. Do NOT add a signing secret here until a fresh mizXplore
+# keypair exists — never reuse Arke's upstream key.
+name: mizXplore Windows Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ARKE_REF: 588f33030525c7ff498f680277058dc86e836eb7 # Arke 0.12.3
+
+jobs:
+  test:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Koimsurai/Arke
+          ref: ${{ env.ARKE_REF }}
+          path: arke
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          workspaces: "arke -> target"
+          save-if: false
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-nextest
+      - name: apply mizXplore patches + regenerate brand assets
+        shell: bash
+        run: bash scripts/apply-patches.sh ./arke ./patches
+      - name: test
+        working-directory: arke
+        run: cargo nextest run --locked --workspace --profile ci
+
+  build:
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Koimsurai/Arke
+          ref: ${{ env.ARKE_REF }}
+          path: arke
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-x64
+          workspaces: "arke -> target"
+          save-if: false
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-about
+      # The installer (installer/mizxplore.iss) needs Inno Setup 6.7.4 or later.
+      - name: install Inno Setup
+        uses: ./arke/.github/actions/install-inno-setup
+      - name: apply mizXplore patches + regenerate brand assets
+        shell: bash
+        run: bash scripts/apply-patches.sh ./arke ./patches
+      - name: build
+        working-directory: arke
+        shell: bash
+        run: |
+          cargo xtask build stable --arch x64
+          ls -l dist
+      - name: exe size budget
+        shell: bash
+        run: |
+          budget=$(grep -E '^[0-9]+$' arke/.github/perf/exe-size-budget | head -n 1)
+          for exe in arke/dist/mizxplore-*.exe; do
+            case "$exe" in *-setup.exe) continue ;; esac
+            size=$(stat -c %s "$exe")
+            echo "$exe: $size bytes, budget $budget"
+            if [ "$size" -gt "$budget" ]; then
+              echo "::warning title=Exe size::$exe is $size bytes, $((size - budget)) over the budget in .github/perf/exe-size-budget"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mizxplore-windows-x64
+          path: arke/dist/
+          if-no-files-found: error
+          retention-days: 90
