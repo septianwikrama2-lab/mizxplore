@@ -15,6 +15,12 @@ set -euo pipefail
 ARKE_DIR="${1:-./arke}"
 PATCHES_DIR="${2:-./patches}"
 
+# Absolutize both paths: `git -C "$ARKE_DIR" apply "$p"` resolves a
+# relative patch path inside $ARKE_DIR, not the caller's directory,
+# which fails with exit 128 ("can't open patch './patches/...'").
+ARKE_DIR="$(cd "$ARKE_DIR" && pwd)"
+PATCHES_DIR="$(cd "$PATCHES_DIR" && pwd)"
+
 for p in "$PATCHES_DIR"/mizxplore-*.patch; do
   echo "applying $p"
   git -C "$ARKE_DIR" apply --whitespace=fix "$p"
